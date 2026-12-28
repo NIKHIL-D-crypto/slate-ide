@@ -34,13 +34,12 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
-    implementation(platform("io.github.rosemoe:editor-bom:0.24.4"))
-    implementation("io.github.rosemoe:editor")
+    implementation(platform("androidx.compose:compose-bom:2024.09.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.9.2")
 
-    implementation(platform("io.github.rosemoe:editor-bom:0.23.4"))
+    implementation(platform("io.github.rosemoe:editor-bom:0.24.4"))
     implementation("io.github.rosemoe:editor")
 
     testImplementation("junit:junit:4.13.2")
