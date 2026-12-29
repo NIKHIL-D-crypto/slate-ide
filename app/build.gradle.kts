@@ -13,10 +13,21 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "0.3.0"
+        versionName = "0.4.0"
+
+        // shortcut: arm64-v8a only to keep APK small, add armeabi-v7a/x86_64 if targeting 32-bit devices or emulators
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
-    // shortcut: public dev-only keystore committed in repo, move to GitHub Secrets and a release signingConfig before public distribution
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    // shortcut: public dev-only keystore committed in repo, move to GitHub Secrets before public release
     val devKeystore = file("debug.keystore")
     signingConfigs {
         if (devKeystore.exists()) {

@@ -44,6 +44,43 @@ jobs:
             git push
           fi
 
+      - name: Fetch TinyCC and bundle C sysroot headers
+        run: |
+          rm -rf app/src/main/cpp/tinycc
+          git clone --depth 1 --branch mob https://github.com/TinyCC/tinycc.git app/src/main/cpp/tinycc
+          (
+            cd app/src/main/cpp/tinycc
+            gcc -DC2STR conftest.c -o c2str
+            ./c2str include/tccdefs.h tccdefs_.h
+            rm -f c2str
+            cat <<'EOF' > config.h
+          #define TCC_VERSION "0.9.28rc"
+          #define TCC_TARGET_ARM64 1
+          #define CONFIG_TCC_PREDEFS 1
+          #define CONFIG_TCC_SEMLOCK 1
+          #define CONFIG_TCC_BCHECK 0
+          #define CONFIG_TCC_BACKTRACE 0
+          #define CONFIG_TCCDIR "."
+          #define CONFIG_TCC_SYSINCLUDEPATHS ""
+          #define CONFIG_TCC_LIBPATHS ""
+          #define CONFIG_TCC_CRTPREFIX ""
+          #define CONFIG_TCC_ELFINTERP "/system/bin/linker64"
+          EOF
+          )
+
+          NDK_DIR="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          NDK_INC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
+          STAGE="$RUNNER_TEMP/tcc_sysroot"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/tcc-include" "$STAGE/ndk-include"
+          cp -r app/src/main/cpp/tinycc/include/. "$STAGE/tcc-include/"
+          cp -r "$NDK_INC"/. "$STAGE/ndk-include/"
+          rm -rf "$STAGE/ndk-include/c++" "$STAGE/ndk-include/vulkan" "$STAGE/ndk-include/media"
+
+          mkdir -p app/src/main/assets
+          rm -f app/src/main/assets/tcc_sysroot.zip
+          (cd "$STAGE" && zip -qr "$GITHUB_WORKSPACE/app/src/main/assets/tcc_sysroot.zip" .)
+
       - name: Test & Build Debug APK
         run: gradle testDebugUnitTest assembleDebug --no-daemon
 

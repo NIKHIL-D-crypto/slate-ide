@@ -21,13 +21,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.slate.bridge.CompilerDiagnostic
 import dev.slate.bridge.CompilerErrorParser
-import dev.slate.bridge.TermuxFileLocation
-import dev.slate.bridge.TermuxPathResolver
-import dev.slate.bridge.TermuxResultReceiver
-import dev.slate.bridge.TermuxRunResult
-import dev.slate.bridge.TermuxRunner
 import dev.slate.files.SafFileStore
 import dev.slate.lang.CLanguage
+import dev.slate.runner.RunResult
+import dev.slate.runner.TccRunnerClient
 import dev.slate.ui.output.BuildOutputSheet
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -60,21 +57,8 @@ fun SlateScreen() {
 
     var showOutput by remember { mutableStateOf(false) }
     var isRunning by remember { mutableStateOf(false) }
-    var activeRunId by remember { mutableStateOf<Long?>(null) }
-    var activeLocation by remember { mutableStateOf<TermuxFileLocation?>(null) }
-    var lastResult by remember { mutableStateOf<TermuxRunResult?>(null) }
+    var lastResult by remember { mutableStateOf<RunResult?>(null) }
     var diagnostics by remember { mutableStateOf<List<CompilerDiagnostic>>(emptyList()) }
-    var pendingRunAfterPermission by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        TermuxResultReceiver.results.collect { res ->
-            if (activeRunId != null && res.runId != activeRunId) return@collect
-            isRunning = false
-            lastResult = res
-            diagnostics = CompilerErrorParser.parse(res.stderr)
-            showOutput = true
-        }
-    }
 
     fun setEditorContent(text: String) {
         suppressDirty.set(true)
@@ -91,67 +75,38 @@ fun SlateScreen() {
                 currentUri = uri
                 fileName = SafFileStore.resolveDisplayName(context, uri)
                 isDirty = false
-                if (onSaved != null) {
-                    onSaved()
-                } else {
-                    statusText = "Saved $fileName"
-                }
+                if (onSaved != null) onSaved() else statusText = "Saved $fileName"
             }.onFailure { err ->
                 statusText = "Save failed: ${err.message ?: "I/O error"}"
             }
         }
     }
 
-    fun launchCompileAndRun(uri: Uri) {
-        val loc = TermuxPathResolver.resolve(uri).getOrElse { err ->
-            statusText = err.message
-            return
-        }
-        val execute: () -> Unit = {
-            activeLocation = loc
-            showOutput = true
-            isRunning = true
-            lastResult = null
-            diagnostics = emptyList()
-            TermuxRunner.runCFile(context, loc)
-                .onSuccess { runId ->
-                    activeRunId = runId
-                    statusText = null
-                }
-                .onFailure { err ->
-                    isRunning = false
-                    statusText = err.message ?: "Failed to launch Termux"
-                }
-        }
-        if (isDirty) saveToUri(uri, onSaved = execute) else execute()
-    }
+    fun executeCurrentCode() {
+        val code = editorRef?.text?.toString() ?: return
+        val name = fileName
+        showOutput = true
+        isRunning = true
+        lastResult = null
+        diagnostics = emptyList()
+        statusText = null
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val shouldRun = pendingRunAfterPermission
-        pendingRunAfterPermission = false
-        if (!granted) {
-            statusText = "Termux RUN_COMMAND permission denied."
-            return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = TccRunnerClient.run(context, code, name)
+            isRunning = false
+            lastResult = res
+            diagnostics = CompilerErrorParser.parse(res.stderr)
         }
-        val uri = currentUri
-        if (shouldRun && uri != null) launchCompileAndRun(uri)
     }
 
     fun onRunTapped() {
         if (isRunning) return
         val uri = currentUri
-        if (uri == null) {
-            statusText = "Save this file inside Termux (~/projects) first."
-            return
+        if (uri != null && isDirty) {
+            saveToUri(uri, onSaved = { executeCurrentCode() })
+        } else {
+            executeCurrentCode()
         }
-        if (!TermuxRunner.hasPermission(context)) {
-            pendingRunAfterPermission = true
-            permissionLauncher.launch(TermuxRunner.RUN_COMMAND_PERMISSION)
-            return
-        }
-        launchCompileAndRun(uri)
     }
 
     val openLauncher = rememberLauncherForActivityResult(
@@ -286,12 +241,11 @@ fun SlateScreen() {
                 result = lastResult,
                 diagnostics = diagnostics,
                 onDiagnosticTap = { diag ->
-                    val openPath = activeLocation?.filePath
-                    val sameFile = diag.filePath == openPath || diag.filePath.substringAfterLast('/') == fileName
+                    val sameFile = diag.filePath.substringAfterLast('/') == fileName
                     if (sameFile) {
                         editorRef?.let { jumpToLineCol(it, diag.line, diag.column) }
                     } else {
-                        statusText = "Diagnostic in ${diag.filePath.substringAfterLast('/')}:${diag.line}:${diag.column}"
+                        statusText = "Diagnostic in ${diag.filePath.substringAfterLast('/')}:${diag.line}"
                     }
                 },
                 onClose = { showOutput = false }
