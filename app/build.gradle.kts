@@ -12,8 +12,29 @@ android {
         applicationId = "dev.slate"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "0.3.0"
+    }
+
+    // shortcut: public dev-only keystore committed in repo, move to GitHub Secrets and a release signingConfig before public distribution
+    val devKeystore = file("debug.keystore")
+    signingConfigs {
+        if (devKeystore.exists()) {
+            create("devPublic") {
+                storeFile = devKeystore
+                storePassword = "slate-debug"
+                keyAlias = "slate-debug"
+                keyPassword = "slate-debug"
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (devKeystore.exists()) {
+                signingConfig = signingConfigs.getByName("devPublic")
+            }
+        }
     }
 
     buildFeatures {
