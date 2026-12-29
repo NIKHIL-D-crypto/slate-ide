@@ -19,5 +19,6 @@ class CompilerErrorParserTest {
         assertEquals(1, items[0].column)
         assertEquals("error", items[0].severity)
         assertEquals(9, items[1].column)
+        assertEquals("tcc: error: undefined symbol 'foo'", CompilerErrorParser.unparsedStderr(stderr))
     }
 }

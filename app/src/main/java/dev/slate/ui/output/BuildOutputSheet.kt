@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.slate.bridge.CompilerDiagnostic
+import dev.slate.bridge.CompilerErrorParser
 import dev.slate.runner.RunResult
 
 @Composable
@@ -112,9 +113,10 @@ fun BuildOutputSheet(
                 )
             }
 
-            if (result.stderr.isNotBlank() && diagnostics.isEmpty()) {
+            val unparsedErr = CompilerErrorParser.unparsedStderr(result.stderr)
+            if (unparsedErr.isNotBlank()) {
                 Text(
-                    text = result.stderr.trimEnd(),
+                    text = unparsedErr,
                     color = Color(0xFFEF9A9A),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
