@@ -16,12 +16,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.slate.bridge.CompilerDiagnostic
-import dev.slate.bridge.TermuxRunResult
+import dev.slate.runner.RunResult
 
 @Composable
 fun BuildOutputSheet(
     isRunning: Boolean,
-    result: TermuxRunResult?,
+    result: RunResult?,
     diagnostics: List<CompilerDiagnostic>,
     onDiagnosticTap: (CompilerDiagnostic) -> Unit,
     onClose: () -> Unit
@@ -42,16 +42,15 @@ fun BuildOutputSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val statusLabel = when {
-                isRunning -> "Running clang…"
+                isRunning -> "Running TinyCC…"
                 result == null -> "Output"
-                result.pluginError != null -> "Termux error"
                 result.exitCode == 0 -> "Exit 0"
                 result.exitCode == 124 -> "Timed out (10s)"
                 else -> "Exit ${result.exitCode}"
             }
             val statusColor = when {
                 isRunning -> Color(0xFF90CAF9)
-                result?.exitCode == 0 && result.pluginError == null -> Color(0xFF81C784)
+                result?.exitCode == 0 -> Color(0xFF81C784)
                 else -> Color(0xFFE57373)
             }
             Text(
@@ -77,19 +76,10 @@ fun BuildOutputSheet(
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             if (isRunning) {
-                Text("Compiling and running in Termux…", color = Color(0xFFB0BEC5), fontSize = 12.sp)
+                Text("Compiling and running in memory…", color = Color(0xFFB0BEC5), fontSize = 12.sp)
                 return@Column
             }
             if (result == null) return@Column
-
-            result.pluginError?.let { err ->
-                Text(
-                    text = "$err\nCheck ~/.termux/termux.properties has allow-external-apps = true and run termux-reload-settings.",
-                    color = Color(0xFFE57373),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-            }
 
             diagnostics.forEach { diag ->
                 val color = when (diag.severity) {
@@ -132,12 +122,8 @@ fun BuildOutputSheet(
                 )
             }
 
-            if (result.stdout.isBlank() && result.stderr.isBlank() && result.pluginError == null) {
-                Text(
-                    text = "(no output)",
-                    color = Color(0xFF757575),
-                    fontSize = 12.sp
-                )
+            if (result.stdout.isBlank() && result.stderr.isBlank()) {
+                Text(text = "(no output)", color = Color(0xFF757575), fontSize = 12.sp)
             }
         }
     }
