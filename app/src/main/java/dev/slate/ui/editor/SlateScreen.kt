@@ -107,7 +107,7 @@ fun SlateScreen() {
             statusText = err.message
             return
         }
-        val execute = {
+        val execute: () -> Unit = {
             activeLocation = loc
             showOutput = true
             isRunning = true
