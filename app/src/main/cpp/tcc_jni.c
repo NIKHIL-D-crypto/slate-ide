@@ -23,6 +23,20 @@ typedef struct {
     StrBuf buf;
 } PipeReader;
 
+void *slate_dlsym(void *handle, const char *symbol) {
+    void *p = dlsym(handle, symbol);
+    if (p) return p;
+    if (handle == RTLD_DEFAULT || handle == NULL) {
+        static void *h_libc = NULL;
+        static void *h_libm = NULL;
+        if (!h_libc) h_libc = dlopen("libc.so", RTLD_NOW);
+        if (!h_libm) h_libm = dlopen("libm.so", RTLD_NOW);
+        if (h_libc) p = dlsym(h_libc, symbol);
+        if (!p && h_libm) p = dlsym(h_libm, symbol);
+    }
+    return p;
+}
+
 static void buf_append(StrBuf *b, const char *src, size_t n) {
     if (n == 0 || b->truncated) return;
     if (b->len + n > MAX_CAPTURE_BYTES) {
@@ -90,9 +104,6 @@ Java_dev_slate_runner_TccNative_compileAndRun(
     jstring jSysrootDir
 ) {
     (void)thiz;
-    // Ensure libc and libm symbols are visible to RTLD_DEFAULT during relocation
-    dlopen("libc.so", RTLD_NOW | RTLD_GLOBAL);
-    dlopen("libm.so", RTLD_NOW | RTLD_GLOBAL);
 
     const char *source = (*env)->GetStringUTFChars(env, jSource, NULL);
     const char *fileName = (*env)->GetStringUTFChars(env, jFileName, NULL);
