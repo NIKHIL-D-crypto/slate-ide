@@ -15,7 +15,7 @@ object CompilerErrorParser {
     fun parse(stderr: String): List<CompilerDiagnostic> {
         if (stderr.isBlank()) return emptyList()
         return stderr.lineSequence().mapNotNull { raw ->
-            val match = DIAGNOSTIC_REGEX.matchEntire(raw.trimEnd('')) ?: return@mapNotNull null
+            val match = DIAGNOSTIC_REGEX.matchEntire(raw.trimEnd('\r')) ?: return@mapNotNull null
             val line = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
             val col = match.groupValues[3].toIntOrNull() ?: 1
             CompilerDiagnostic(
@@ -31,9 +31,8 @@ object CompilerErrorParser {
     fun unparsedStderr(stderr: String): String {
         if (stderr.isBlank()) return ""
         return stderr.lineSequence()
-            .map { it.trimEnd('') }
+            .map { it.trimEnd('\r') }
             .filter { it.isNotBlank() && !DIAGNOSTIC_REGEX.matches(it) }
-            .joinToString("
-")
+            .joinToString("\n")
     }
 }
