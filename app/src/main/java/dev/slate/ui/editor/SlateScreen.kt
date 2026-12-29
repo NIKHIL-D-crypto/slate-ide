@@ -19,8 +19,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.slate.bridge.CompilerDiagnostic
+import dev.slate.bridge.CompilerErrorParser
+import dev.slate.bridge.TermuxFileLocation
+import dev.slate.bridge.TermuxPathResolver
+import dev.slate.bridge.TermuxResultReceiver
+import dev.slate.bridge.TermuxRunResult
+import dev.slate.bridge.TermuxRunner
 import dev.slate.files.SafFileStore
 import dev.slate.lang.CLanguage
+import dev.slate.ui.output.BuildOutputSheet
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
@@ -50,6 +58,24 @@ fun SlateScreen() {
     var statusText by remember { mutableStateOf<String?>(null) }
     var pendingDiscardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    var showOutput by remember { mutableStateOf(false) }
+    var isRunning by remember { mutableStateOf(false) }
+    var activeRunId by remember { mutableStateOf<Long?>(null) }
+    var activeLocation by remember { mutableStateOf<TermuxFileLocation?>(null) }
+    var lastResult by remember { mutableStateOf<TermuxRunResult?>(null) }
+    var diagnostics by remember { mutableStateOf<List<CompilerDiagnostic>>(emptyList()) }
+    var pendingRunAfterPermission by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        TermuxResultReceiver.results.collect { res ->
+            if (activeRunId != null && res.runId != activeRunId) return@collect
+            isRunning = false
+            lastResult = res
+            diagnostics = CompilerErrorParser.parse(res.stderr)
+            showOutput = true
+        }
+    }
+
     fun setEditorContent(text: String) {
         suppressDirty.set(true)
         editorRef?.setText(text)
@@ -57,7 +83,7 @@ fun SlateScreen() {
         isDirty = false
     }
 
-    fun saveToUri(uri: Uri) {
+    fun saveToUri(uri: Uri, onSaved: (() -> Unit)? = null) {
         val text = editorRef?.text?.toString() ?: return
         scope.launch {
             val result = withContext(Dispatchers.IO) { SafFileStore.writeText(context, uri, text) }
@@ -65,11 +91,67 @@ fun SlateScreen() {
                 currentUri = uri
                 fileName = SafFileStore.resolveDisplayName(context, uri)
                 isDirty = false
-                statusText = "Saved $fileName"
+                if (onSaved != null) {
+                    onSaved()
+                } else {
+                    statusText = "Saved $fileName"
+                }
             }.onFailure { err ->
                 statusText = "Save failed: ${err.message ?: "I/O error"}"
             }
         }
+    }
+
+    fun launchCompileAndRun(uri: Uri) {
+        val loc = TermuxPathResolver.resolve(uri).getOrElse { err ->
+            statusText = err.message
+            return
+        }
+        val execute = {
+            activeLocation = loc
+            showOutput = true
+            isRunning = true
+            lastResult = null
+            diagnostics = emptyList()
+            TermuxRunner.runCFile(context, loc)
+                .onSuccess { runId ->
+                    activeRunId = runId
+                    statusText = null
+                }
+                .onFailure { err ->
+                    isRunning = false
+                    statusText = err.message ?: "Failed to launch Termux"
+                }
+        }
+        if (isDirty) saveToUri(uri, onSaved = execute) else execute()
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val shouldRun = pendingRunAfterPermission
+        pendingRunAfterPermission = false
+        if (!granted) {
+            statusText = "Termux RUN_COMMAND permission denied."
+            return@rememberLauncherForActivityResult
+        }
+        val uri = currentUri
+        if (shouldRun && uri != null) launchCompileAndRun(uri)
+    }
+
+    fun onRunTapped() {
+        if (isRunning) return
+        val uri = currentUri
+        if (uri == null) {
+            statusText = "Save this file inside Termux (~/projects) first."
+            return
+        }
+        if (!TermuxRunner.hasPermission(context)) {
+            pendingRunAfterPermission = true
+            permissionLauncher.launch(TermuxRunner.RUN_COMMAND_PERMISSION)
+            return
+        }
+        launchCompileAndRun(uri)
     }
 
     val openLauncher = rememberLauncherForActivityResult(
@@ -157,6 +239,12 @@ fun SlateScreen() {
                 val uri = currentUri
                 if (uri != null) saveToUri(uri) else createLauncher.launch(fileName)
             }
+            TopBarAction(
+                label = if (isRunning) "..." else "Run",
+                color = if (isRunning) Color(0xFF757575) else Color(0xFF81C784)
+            ) {
+                onRunTapped()
+            }
         }
 
         statusText?.let { msg ->
@@ -192,21 +280,53 @@ fun SlateScreen() {
             onRelease = { it.release() }
         )
 
+        if (showOutput) {
+            BuildOutputSheet(
+                isRunning = isRunning,
+                result = lastResult,
+                diagnostics = diagnostics,
+                onDiagnosticTap = { diag ->
+                    val openPath = activeLocation?.filePath
+                    val sameFile = diag.filePath == openPath || diag.filePath.substringAfterLast('/') == fileName
+                    if (sameFile) {
+                        editorRef?.let { jumpToLineCol(it, diag.line, diag.column) }
+                    } else {
+                        statusText = "Diagnostic in ${diag.filePath.substringAfterLast('/')}:${diag.line}:${diag.column}"
+                    }
+                },
+                onClose = { showOutput = false }
+            )
+        }
+
         ExtraKeysBar { key ->
             editorRef?.insertText(key.insert, key.insert.length)
         }
     }
 }
 
+private fun jumpToLineCol(editor: CodeEditor, line1Based: Int, col1Based: Int) {
+    val lineCount = editor.text.lineCount
+    if (lineCount <= 0) return
+    val targetLine = (line1Based - 1).coerceIn(0, lineCount - 1)
+    val maxCol = editor.text.getColumnCount(targetLine)
+    val targetCol = (col1Based - 1).coerceIn(0, maxCol)
+    editor.setSelection(targetLine, targetCol)
+    editor.requestFocus()
+}
+
 @Composable
-private fun TopBarAction(label: String, onClick: () -> Unit) {
+private fun TopBarAction(
+    label: String,
+    color: Color = Color(0xFF90CAF9),
+    onClick: () -> Unit
+) {
     Box(
         modifier = Modifier
             .fillMaxHeight()
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = label, color = Color(0xFF90CAF9), fontSize = 13.sp)
+        Text(text = label, color = color, fontSize = 13.sp)
     }
 }
