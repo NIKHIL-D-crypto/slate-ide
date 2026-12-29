@@ -10,6 +10,11 @@ add_library(slate_tcc SHARED
 
 target_include_directories(slate_tcc PRIVATE ${TCC_DIR})
 
+# Redirect TinyCC's dlsym calls to slate_dlsym so Bionic libc/libm resolve inside Android's isolated app namespace
+set_source_files_properties(${TCC_DIR}/libtcc.c PROPERTIES
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/slate_dlsym.h"
+)
+
 target_compile_definitions(slate_tcc PRIVATE
     ONE_SOURCE=1
     TCC_TARGET_ARM64=1
