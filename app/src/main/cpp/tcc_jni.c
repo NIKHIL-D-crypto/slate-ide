@@ -1,4 +1,5 @@
 #include <dlfcn.h>
+#include <errno.h>
 #include <jni.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -89,7 +90,8 @@ Java_dev_slate_runner_TccNative_compileAndRun(
     jstring jSysrootDir
 ) {
     (void)thiz;
-    // Ensure libm symbols (sin, sqrt, pow, etc.) are visible to RTLD_DEFAULT
+    // Ensure libc and libm symbols are visible to RTLD_DEFAULT during relocation
+    dlopen("libc.so", RTLD_NOW | RTLD_GLOBAL);
     dlopen("libm.so", RTLD_NOW | RTLD_GLOBAL);
 
     const char *source = (*env)->GetStringUTFChars(env, jSource, NULL);
@@ -123,27 +125,33 @@ Java_dev_slate_runner_TccNative_compileAndRun(
     snprintf(pathBuf, sizeof(pathBuf), "%s/ndk-include", sysroot);
     tcc_add_sysinclude_path(s, pathBuf);
 
-    // Stub Clang-only Bionic header annotations so TinyCC parses Android NDK headers cleanly
+    // Bionic's versioning.h already stubs availability macros for non-Clang compilers; only stub Clang nullability qualifiers
     tcc_define_symbol(s, "__ANDROID__", "1");
     tcc_define_symbol(s, "__ANDROID_API__", "29");
     tcc_define_symbol(s, "_Nonnull", "");
     tcc_define_symbol(s, "_Nullable", "");
     tcc_define_symbol(s, "_Null_unspecified", "");
-    tcc_define_symbol(s, "__BIONIC_AVAILABILITY(x)", "");
-    tcc_define_symbol(s, "__INTRODUCED_IN(x)", "");
-    tcc_define_symbol(s, "__DEPRECATED_IN(x)", "");
-    tcc_define_symbol(s, "__REMOVED_IN(x)", "");
 
     int exitCode = 1;
     PipeReader outReader = { .fd = -1, .buf = {0} };
     PipeReader errReader = { .fd = -1, .buf = {0} };
 
+    size_t beforeCompile = diag.len;
     if (tcc_compile_string(s, wrapped.data ? wrapped.data : "") == -1) {
+        if (diag.len == beforeCompile) {
+            const char *msg = "tcc: error: compilation failed\n";
+            buf_append(&diag, msg, strlen(msg));
+        }
         goto done;
     }
+
+    errno = 0;
+    size_t beforeReloc = diag.len;
     if (tcc_relocate(s) < 0) {
-        if (diag.len == 0) {
-            buf_append(&diag, "Relocation failed (undefined symbol or memory protection error).\n", 65);
+        if (diag.len == beforeReloc) {
+            char msg[192];
+            snprintf(msg, sizeof(msg), "tcc: error: relocation failed (errno=%d: %s)\n", errno, strerror(errno));
+            buf_append(&diag, msg, strlen(msg));
         }
         goto done;
     }
@@ -151,13 +159,15 @@ Java_dev_slate_runner_TccNative_compileAndRun(
     typedef int (*MainFn)(int, char **);
     MainFn mainFn = (MainFn)tcc_get_symbol(s, "main");
     if (!mainFn) {
-        buf_append(&diag, "error: 'main' function not found\n", 33);
+        const char *msg = "tcc: error: 'main' function not found\n";
+        buf_append(&diag, msg, strlen(msg));
         goto done;
     }
 
     int outPipe[2], errPipe[2];
     if (pipe(outPipe) != 0 || pipe(errPipe) != 0) {
-        buf_append(&diag, "error: failed to create output pipes\n", 37);
+        const char *msg = "tcc: error: failed to create output pipes\n";
+        buf_append(&diag, msg, strlen(msg));
         goto done;
     }
 
