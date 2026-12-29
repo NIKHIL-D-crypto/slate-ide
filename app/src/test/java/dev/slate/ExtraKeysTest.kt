@@ -1,5 +1,6 @@
 package dev.slate
 
+import dev.slate.ui.editor.DEFAULT_EXTRA_KEYS
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
